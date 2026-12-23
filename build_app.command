@@ -1,0 +1,5 @@
+#!/bin/zsh
+set -eu
+cd -- "${0:A:h}"
+mkdir -p .build
+.venv/bin/python -m PyInstaller --noconfirm --windowed --onedir --name 未元行情 --osx-bundle-identifier local.weiyuan.market --icon "$PWD"/vnpy/vnpy/trader/ui/ico/vnpy.ico --specpath .build --workpath .build/work --distpath .build/out --paths "$PWD/vnpy" --collect-data vnpy --collect-all vnpy_ctastrategy --collect-all vnpy_ctabacktester --collect-all vnpy_datamanager --hidden-import _cffi_backend --collect-all talib --collect-submodules plotly.graph_objs --collect-data plotly --copy-metadata plotly --hidden-import qtpy.QtWidgets --hidden-import qtpy.QtCore --hidden-import qtpy.QtGui --copy-metadata moocore --collect-data moocore --hidden-import vnpy_sqlite --collect-data pypinyin --collect-data qdarkstyle --exclude-module PySide6.QtWebEngineWidgets --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtPdf --exclude-module PySide6.QtPdfWidgets --exclude-module pytest --exclude-module tkinter "$PWD/launch.py"

@@ -1,0 +1,29 @@
+# Private configuration, account data, local research and generated reports
+/runtime/
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.pem
+*.key
+connect_*.json
+vt_setting.json
+.vntrader/
+# Builds and local tools
+.venv/
+.build/
+*.app/
+*.bundle/
+build/
+dist/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+.idea/
+.vscode/
+.demo*.py
+/功能演示/
