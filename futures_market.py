@@ -6,10 +6,16 @@ import re
 from copy import deepcopy
 from datetime import datetime
 
-import requests
-
 from universe import CN, get
 
+OPTIONS = [
+    "RB2705C3000",
+    "RB2705P3000",
+    "M2705C3000",
+    "M2705P3000",
+    "IO2701C3900",
+    "IO2701P3900",
+]
 DEFAULTS = ["RB0", "AU0", "M0", "TA0", "SC0", "SI0", "IF0", "RB2705", "M2705", "IF2701"]
 # Practice assumptions only. Never used to construct exchange orders.
 SIZES = {
@@ -20,6 +26,9 @@ SIZES = {
     "SC": 1000,
     "SI": 5,
     "IF": 300,
+    "IO": 100,
+    "MO": 100,
+    "HO": 100,
     "IH": 300,
     "IC": 200,
     "IM": 200,
@@ -36,20 +45,47 @@ ACTIONS = {
 
 
 def symbol(raw):
-    code = raw.strip().upper()
-    if not re.fullmatch(r"[A-Z]{1,3}(?:0|[0-9]{2}(?:0[1-9]|1[012]))", code):
-        raise ValueError("请输入连续代码 RB0 或月份合约 RB2705 等")
+    code = raw.strip().upper().replace("-", "")
+    if not re.fullmatch(
+        r"[A-Z]{1,3}(?:0|[0-9]{2}(?:0[1-9]|1[012])(?:[CP][1-9][0-9]{0,6})?)", code
+    ):
+        raise ValueError("合约示例 RB0、RB2705、M2705C3000")
     return code
+
+
+def option(code):
+    return bool(re.search(r"\d[CP]\d", code))
+
+
+def continuous(code):
+    return bool(re.fullmatch(r"[A-Z]+0", code))
+
+
+def multiplier(code):
+    return SIZES.get(re.match("[A-Z]+", code)[0], 0)
+
+
+def wire(code):
+    code = symbol(code)
+    if option(code):
+        return "P_OP_" + re.sub("^[A-Z]+", lambda m: m[0].lower(), code)
+    return "nf_" + code
 
 
 def parse(text, codes):
     quotes = {}
-    for code, payload in re.findall(r'hq_str_nf_([A-Z0-9]+)="([^"]+)"', text):
-        if code not in codes:
+    lookup = {wire(c): c for c in codes}
+    for name_id, payload in re.findall(r'hq_str_([A-Za-z0-9_]+)="([^"]+)"', text):
+        code = lookup.get(name_id)
+        if not code:
             continue
         f = payload.split(",")
         try:
-            if re.fullmatch(r"[0-9.]+", f[0]):  # Financial futures
+            if option(code):
+                stamp = datetime.fromisoformat(f[32])
+                name = ("看涨" if re.search(r"\dC", code) else "看跌") + " " + f[7]
+                indices = (2, 8, 1, 3, 41, 5)
+            elif re.fullmatch(r"[0-9.]+", f[0]):  # Financial futures
                 name = f[-1]
                 stamp = datetime.fromisoformat(f"{f[36]} {f[37]}")
                 indices = (3, 14, 16, 26, 4, 6)
@@ -77,16 +113,8 @@ def parse(text, codes):
 
 
 def fetch(codes):
-    names = ",".join("nf_" + symbol(c) for c in codes)
-    r = requests.get(
-        "https://hq.sinajs.cn/list=" + names,
-        headers={
-            "Referer": "https://finance.sina.com.cn/",
-            "User-Agent": "Mozilla/5.0 WeiyuanMarket/1.0",
-        },
-        timeout=(4, 6),
-    )
-    r.raise_for_status()
+    names = ",".join(map(wire, codes))
+    r = get("https://hq.sinajs.cn/list=" + names)
     return parse(r.content.decode("gb18030", errors="replace"), codes)
 
 
@@ -115,7 +143,8 @@ def history(code, minutes):
 
 def initial():
     return {
-        "watch": DEFAULTS.copy(),
+        "watch": DEFAULTS + OPTIONS,
+        "version": 2,
         "cash": 1_000_000.0,
         "positions": {},
         "trades": [],
@@ -154,7 +183,13 @@ def account(book, quotes):
 def trade(book, quotes, code, action, qty, size, rate, fee, practice=False, now=None):
     now = now or datetime.now(CN)
     side, opening = ACTIONS[action]
-    if re.fullmatch(r"[A-Z]+0", symbol(code)):
+    if code != symbol(code) or code not in book["watch"]:
+        raise ValueError("请先添加合约")
+    if option(code):
+        if side < 0:
+            raise ValueError("期权只支持买入开仓和卖出平仓")
+        rate = 100
+    if continuous(code):
         raise ValueError("连续合约仅供看盘，请选择具体月份合约")
     if not (
         isinstance(qty, int)

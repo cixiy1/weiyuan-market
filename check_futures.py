@@ -69,17 +69,37 @@ if "--live" in sys.argv:
         def wait(pred):
             deadline = time.monotonic() + 30
             while not pred():
+                w.poll()
                 app.processEvents()
                 time.sleep(0.04)
                 assert time.monotonic() < deadline, (w.status.text(), w.caption.text())
 
-        wait(lambda: len(w.quotes) == 10 and w.chart.listDataItems())
+        wait(lambda: len(w.quotes) == 16 and w.chart.listDataItems())
         print(w.status.text(), w.caption.text(), w.quotes["IF0"])
+        w.choose("RB0")
         assert not w.buttons[0].isEnabled()
+        w.choose("IO2701P3900")
+        assert w.rate.value() == 100 and w.buttons[1].isHidden()
+        w.editor()
+        w.dialog.mode.setCurrentIndex(2)
+        w.dialog.apply()
+        assert w.book["rules"]["IO2701P3900"]["mode"] == 2
+        w.editor()
+        w.dialog.apply(True)
+        assert not w.book["rules"]
         w.choose(code)
         w.period.setCurrentIndex(1)
         wait(lambda: w.chart.listDataItems())
         print(w.caption.text())
+        w.editor()
+        w.dialog.mode.setCurrentIndex(4)
+        w.dialog.test()
+        assert len(w.dialog.lab.curve)>10
+        w.dialog.lab.toggle()
+        w.dialog.lab.step()
+        w.dialog.close()
+        w.risk()
+        w.risk_window.reject()
         w.practice.setChecked(True)
         for i in (0, 2, 1, 3):
             w.buttons[i].click()
