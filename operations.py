@@ -51,9 +51,13 @@ def backup():
         tmp.unlink(missing_ok=True)
     if PAPER.exists():
         atomic(path.with_suffix(".paper.json"), PAPER.read_text())
+    futures = HOME / "futures_paper.json"
+    if futures.exists():
+        atomic(path.with_suffix(".futures.json"), futures.read_text())
     for old in sorted(BACKUPS.glob("????-??-??.db"))[:-14]:
         old.unlink()
         old.with_suffix(".paper.json").unlink(missing_ok=True)
+        old.with_suffix(".futures.json").unlink(missing_ok=True)
     return path
 
 

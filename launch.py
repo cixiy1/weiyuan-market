@@ -91,6 +91,9 @@ def start():
         window.showMaximized()
         if "--desk" in sys.argv or FROZEN:
             window.desk.reveal()
+    if "--futures" in sys.argv:
+        window.desk.page.setCurrentWidget(window.desk.futures)
+        window.desk.reveal()
     if "--charts" in sys.argv:
         window.analysis.open_selected()
     if "--self-check" in sys.argv:

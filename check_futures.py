@@ -1,0 +1,94 @@
+"""Offline accounting and optional live desktop check, always using a temporary book."""
+
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import futures_market as f
+
+now = datetime.now(f.CN)
+code = "RB2705"
+
+
+def deal(book, action, price, n=1, delay=0, sym=code):
+    return f.trade(
+        book,
+        {sym: {"last": price, "stamp": now - timedelta(seconds=delay)}},
+        sym,
+        action,
+        n,
+        10,
+        15,
+        3,
+        now=now,
+    )
+
+
+def reject(*args, **kwargs):
+    try:
+        deal(*args, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError(args)
+
+
+book = f.initial()
+reject(book, "开多", 3000, delay=61)
+reject(book, "开多", 3000, sym="RB0")
+reject(book, "开空", 3000, 999)
+for direction, sign in (("多", 1), ("空", -1)):
+    b = deal(book, "开" + direction, 3000)
+    b = deal(b, "开" + direction, 3100)
+    assert b["positions"][code]["avg"] == 3050
+    assert f.account(b, {code: {"last": 3100}})[1:] == (999994 + sign * 1000, 9300)
+    reject(b, "平" + direction, 3100, 3)
+    reject(b, "开" + ("空" if sign == 1 else "多"), 3100)
+    b = deal(b, "平" + direction, 3090)
+    b = deal(b, "平" + direction, 3110)
+    assert not b["positions"] and b["cash"] == 999988 + sign * 1000
+assert not book["trades"]
+print("account PASS")
+if "--live" in sys.argv:
+    from PySide6.QtWidgets import QApplication
+
+    from futures_panel import FuturesPanel
+
+    app = QApplication([])
+    sys.excepthook = sys.__excepthook__
+    with TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
+        path = Path(tmp) / "book.json"
+        w = FuturesPanel(SimpleNamespace(pool=pool), path)
+        w.resize(1250, 790)
+        w.show()
+
+        def wait(pred):
+            deadline = time.monotonic() + 30
+            while not pred():
+                app.processEvents()
+                time.sleep(0.04)
+                assert time.monotonic() < deadline, (w.status.text(), w.caption.text())
+
+        wait(lambda: len(w.quotes) == 10 and w.chart.listDataItems())
+        print(w.status.text(), w.caption.text(), w.quotes["IF0"])
+        assert not w.buttons[0].isEnabled()
+        w.choose(code)
+        w.period.setCurrentIndex(1)
+        wait(lambda: w.chart.listDataItems())
+        print(w.caption.text())
+        w.practice.setChecked(True)
+        for i in (0, 2, 1, 3):
+            w.buttons[i].click()
+        assert len(json.loads(path.read_text())["trades"]) == 4, w.message.text()
+        assert not w.book["positions"]
+        w.entry.setText("au2702")
+        w.add()
+        assert w.code == "AU2702"
+        w.remove()
+        assert "AU2702" not in w.book["watch"]
+        w.close()
+        print("desktop PASS")

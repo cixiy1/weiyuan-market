@@ -97,7 +97,7 @@ class Desk(W.QWidget):
         super().__init__(main, C.Qt.WindowType.Window)
         self.main = main
         self.gw = gateway
-        self.setWindowTitle("未元  ·  A 股研究与模拟")
+        self.setWindowTitle("未元  ·  A 股与期货研究模拟")
         self.resize(1260, 820)
         self.pool = ThreadPoolExecutor(3)
         self.jobs = {}
@@ -124,6 +124,12 @@ class Desk(W.QWidget):
         self.research_ui()
         self.paper_ui()
         self.system_ui()
+        from futures_panel import FuturesPanel
+
+        self.futures = FuturesPanel(self)
+        self.page.addTab(self.futures, "期货行情与模拟")
+        if self.home.currentIndex() == 6:
+            self.page.setCurrentIndex(6)
         self.tray = W.QSystemTrayIcon(main.windowIcon(), self)
         menu = W.QMenu(self)
         menu.addAction("显示研究台", self.reveal)
@@ -794,6 +800,7 @@ class Desk(W.QWidget):
                 "组合回测",
                 "模拟与预警",
                 "复盘与设置",
+                "期货行情与模拟",
             ]
         )
         self.pref = HOME / "desktop.json"
