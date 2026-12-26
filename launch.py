@@ -78,6 +78,7 @@ class Desktop(C.QObject):
 
     def stop(self):
         self.pause()
+        self.panel.broker.stop()
         if hasattr(self, "bridge"):
             self.bridge.close()
         self.events.stop()
@@ -106,4 +107,9 @@ def start():
 
 
 if __name__ == "__main__":
-    raise SystemExit(start())
+    if "--ctp-worker" in sys.argv:
+        from ctp_worker import run
+
+        run()
+    else:
+        raise SystemExit(start())

@@ -10,6 +10,7 @@ from PySide6 import QtWidgets as W
 
 import futures_market as fm
 from automation import MODES, Engine, fresh
+from ctp_panel import Broker
 from operations import backup
 from strategy_window import StrategyWindow
 from universe import CN, HOME
@@ -38,6 +39,7 @@ class FuturesPanel(W.QWidget):
         layout.setSpacing(9)
         self.status = label("连接行情…")
         self.status.setToolTip("近期指源时间在过去 15 秒内的有效快照。旧价仅供参考。")
+        self.broker = Broker(self)
         self.master = button("启动自动化", self.toggle)
         self.agent = W.QCheckBox("Agent 写入")
         self.agent.setToolTip(
@@ -52,6 +54,7 @@ class FuturesPanel(W.QWidget):
             self.status,
             None,
             self.agent,
+            button("CTP 接入", self.broker.show),
             button("策略与回测", self.editor),
             button("风控", self.risk),
             self.master,
@@ -169,6 +172,16 @@ class FuturesPanel(W.QWidget):
         self.engine.agent_write = on
 
     def toggle(self):
+        if (
+            self.engine.feed == "ctp"
+            and not self.engine.running
+            and not (
+                self.broker.ready
+                and any(fresh(q, datetime.now(CN)) for q in self.quotes.values())
+            )
+        ):
+            return self.error("等待 CTP 返回近期行情后再启动")
+
         self.engine.arm(not self.engine.running)
         self.message.setText(
             "自动化运行中 · 仅模拟"
@@ -324,14 +337,7 @@ class FuturesPanel(W.QWidget):
                     + "   /   约 3 秒"
                 )
                 for c, q in self.quotes.items():
-                    if fm.option(c):
-                        buf = self.traces.setdefault(c, deque(maxlen=240))
-                        if not buf or buf[-1][0] != q["stamp"]:
-                            buf.append((q["stamp"], q["last"]))
-                            self.engine.bars[c, 0] = [
-                                (t.strftime("%Y-%m-%d %H:%M:%S"), v, v, v, v)
-                                for t, v in buf
-                            ]
+                    self.record_option(c, q)
                 self.render()
             except (ValueError, KeyError, TypeError, IndexError, OSError) as e:
                 if key == "quote":
@@ -350,7 +356,11 @@ class FuturesPanel(W.QWidget):
                     self.render()
                 else:
                     self.caption.setText("K 线不可用 · 等待重试")
-        if now >= self.next_quote and "quote" not in self.pending:
+        if (
+            self.engine.feed == "sina"
+            and now >= self.next_quote
+            and "quote" not in self.pending
+        ):
             self.pending["quote"] = (watch, self.submit(fm.fetch, watch))
             self.next_quote = now + 2.9
         if (
@@ -370,6 +380,16 @@ class FuturesPanel(W.QWidget):
                 self.last_backup = len(self.book["trades"])
             except OSError as ex:
                 self.error(ex)
+
+    def record_option(self, c, q):
+        if not fm.option(c):
+            return
+        buf = self.traces.setdefault(c, deque(maxlen=240))
+        if not buf or buf[-1][0] < q["stamp"]:
+            buf.append((q["stamp"], q["last"]))
+            self.engine.bars[c, 0] = [
+                (t.isoformat(sep=" "), v, v, v, v) for t, v in buf
+            ]
 
     def draw(self, rows):
         self.chart.clear()

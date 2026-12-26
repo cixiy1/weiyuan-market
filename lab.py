@@ -14,7 +14,7 @@ class Lab(W.QDialog):
         row(
             layout,
             label(
-                f"收益 {data['return_pct']:+.4f}%    最大回撤 {data['drawdown_pct']:.4f}%    成交 {len(data['trades'])} 笔",
+                f"原参数全区间   收益 {data['return_pct']:+.4f}%    最大回撤 {data['drawdown_pct']:.4f}%    成交 {len(data['trades'])} 笔",
                 "money",
             ),
             None,
@@ -50,7 +50,17 @@ class Lab(W.QDialog):
             ["止损 %", "止盈 %", "收益 %", "最大回撤 %", "成交笔数"],
             data["comparison"],
         )
-        tabs.addTab(grid, "参数比较 · 样本内")
+        v = data["validation"]
+        tabs.addTab(grid, "参数比较 · 训练段" if v else "参数比较 · 样本内")
+        if v:
+            layout.addWidget(
+                label(
+                    f"样本外验证  ·  前 {v['train_count']} 根选参，后 {v['test_count']} 根独立测试    止损 {v['stop']:g}%   止盈 {v['take']:g}%    收益 {v['return_pct']:+.4f}%    最大回撤 {v['drawdown_pct']:.4f}%    {v['fills']} 笔成交",
+                    "title",
+                )
+            )
+        else:
+            layout.addWidget(label("样本不足，未做独立验证。参数比较仅供样本内参考。"))
         trades = table()
         fill(
             trades,

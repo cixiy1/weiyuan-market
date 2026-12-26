@@ -53,7 +53,38 @@ for direction, sign in (("多", 1), ("空", -1)):
     assert not b["positions"] and b["cash"] == 999988 + sign * 1000
 assert not book["trades"]
 print("account PASS")
-if "--live" in sys.argv:
+if "--offline" in sys.argv:
+
+    def snapshots(codes):
+        return {
+            c: {
+                "name": c,
+                "stamp": now,
+                "last": 3000.0,
+                "bid": 2999.0,
+                "ask": 3001.0,
+                "volume": 100,
+                "oi": 200,
+                "pct": 0.0,
+            }
+            for c in codes
+        }
+
+    def history(code, minutes):
+        return [
+            (
+                (now - timedelta(minutes=(120 - i) * (minutes or 1440))).isoformat(),
+                3000,
+                3015,
+                2990,
+                3000 + i % 10,
+            )
+            for i in range(120)
+        ]
+
+    f.fetch = snapshots
+    f.history = history
+if "--live" in sys.argv or "--offline" in sys.argv:
     from PySide6.QtWidgets import QApplication
 
     from futures_panel import FuturesPanel
@@ -61,7 +92,8 @@ if "--live" in sys.argv:
     app = QApplication([])
     sys.excepthook = sys.__excepthook__
     with TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
-        path = Path(tmp) / "book.json"
+        path = Path(tmp) / "data" / "book.json"
+        path.parent.mkdir()
         w = FuturesPanel(SimpleNamespace(pool=pool), path)
         w.resize(1250, 790)
         w.show()
@@ -94,7 +126,7 @@ if "--live" in sys.argv:
         w.editor()
         w.dialog.mode.setCurrentIndex(4)
         w.dialog.test()
-        assert len(w.dialog.lab.curve)>10
+        assert len(w.dialog.lab.curve) > 10
         w.dialog.lab.toggle()
         w.dialog.lab.step()
         w.dialog.close()

@@ -39,6 +39,7 @@ class Engine:
         self.book.setdefault("limits", {"lots": 10, "daily": 20})
         self.book.setdefault("requests", {})
         self.book.setdefault("events", [])
+        self.feed = "sina"
         self.bars = {}
         self.quotes = {}
         self.samples = {}
@@ -76,6 +77,9 @@ class Engine:
             b["watch"].remove(c)
         self.commit(b, ("添加 " if add else "移除 ") + c)
         if not add:
+            for key in list(self.bars):
+                if key[0] == c:
+                    self.bars.pop(key)
             for d in (self.quotes, self.samples, self.last_seen, self.status):
                 d.pop(c, None)
         return c
@@ -164,7 +168,7 @@ class Engine:
         source="手动",
         practice=False,
         now=None,
-        request_id=None,
+        receipt=None,
     ):
         now = now or datetime.now(CN)
         if c not in self.book["watch"] or action not in fm.ACTIONS:
@@ -221,14 +225,15 @@ class Engine:
                 )
                 current["phase"] = "待入场" if current["remaining"] else "已完成"
                 current["resume"] = now.timestamp() + current.get("cooldown", 60)
-        if request_id:
-            b["requests"][request_id] = len(b["trades"]) - 1
+        if receipt:
+            key, intent = receipt
+            b["requests"][key] = {"intent": intent, "index": len(b["trades"]) - 1}
         self.commit(b, f"{source} · {c} {action} {qty} 手 @ {self.quotes[c]['last']:g}")
         self.status.pop(c, None)
         self.samples.pop(c, None)
         return b["trades"][-1]
 
-    def update(self, quotes, now=None):
+    def update(self, quotes, now=None, *, changed=None):
         now = now or datetime.now(CN)
         self.quotes = {}
         for c, q in quotes.items():
@@ -238,6 +243,8 @@ class Engine:
             self.quotes[c] = q
             self.last_seen[c] = q["stamp"]
         for c, r in list(self.book["rules"].items()):
+            if changed is not None and changed != c:
+                continue
             if not self.running or r["phase"] not in ACTIVE:
                 continue
             if r["phase"] == "待入场" and r.get("resume", 0) > now.timestamp():
@@ -252,7 +259,7 @@ class Engine:
             buf = self.samples.setdefault(c, deque(maxlen=101))
             if buf and buf[-1][0] == q["stamp"]:
                 continue
-            if buf and (q["stamp"] - buf[-1][0]).total_seconds() not in range(1, 16):
+            if buf and not 0 < (q["stamp"] - buf[-1][0]).total_seconds() <= 15:
                 buf.clear()
             price = q["last"]
             buf.append((q["stamp"], price))
@@ -303,6 +310,7 @@ class Engine:
             now = datetime.now(CN)
             return {
                 "mode": "paper",
+                "feed": self.feed,
                 "today_net": self.net_today(now),
                 "history": [list(k) for k in self.bars],
                 "running": self.running,
@@ -326,27 +334,54 @@ class Engine:
             self.arm(False)
             return "paused"
         c = fm.symbol(req["code"])
-        if op == "target":
-            target = number(req["target"], -999, 999, True)
-            current = self.book["positions"].get(c, {}).get("qty", 0)
-            if current * target < 0:
-                raise ValueError("反手前请先将目标设为零")
-            if current == target:
-                return {"target": target, "changed": False}
-            action = ("开" if abs(target) > abs(current) else "平") + (
-                "多" if (target or current) > 0 else "空"
-            )
-            req = {**req, "action": action, "qty": abs(target - current)}
-            op = "order"
-        if op == "order":
-            key = req["id"]
+        if op in ("order", "target"):
+            key = req.get("id")
             if not isinstance(key, str) or not key.isascii() or not 1 <= len(key) <= 96:
                 raise ValueError("需要唯一请求 id")
-            if key in self.book["requests"]:
-                prior = self.book["trades"][self.book["requests"][key]]
-                if prior[1:4] != [c, req["action"], req["qty"]]:
-                    raise ValueError("请求 id 已用于其他交易")
-                return prior
+            intent = {"op": op, "code": c}
+            for k, lo, hi, is_int in [
+                ("size", 1, 100000, True),
+                ("rate", 0.01, 100, False),
+                ("fee", 0, 100000, False),
+            ]:
+                if k in req:
+                    intent[k] = number(req[k], lo, hi, is_int)
+            if op == "target":
+                target = number(req["target"], -999, 999, True)
+                intent["target"] = target
+            else:
+                if req["action"] not in fm.ACTIONS:
+                    raise ValueError("未知操作")
+                intent.update(
+                    action=req["action"], qty=number(req["qty"], 1, 999, True)
+                )
+            saved = self.book["requests"].get(key)
+            if saved is not None:
+                if isinstance(saved, int):  # v2 stored only a trade index
+                    prior = self.book["trades"][saved]
+                    if op == "order" and prior[1:4] == [c, req["action"], req["qty"]]:
+                        return prior
+                    raise ValueError("旧版请求 id 已使用")
+                if intent != saved["intent"]:
+                    raise ValueError("请求 id 与原操作不一致")
+                if op == "target":
+                    return {"target": target, "changed": False, "duplicate": True}
+                return self.book["trades"][saved["index"]]
+            if c not in self.book["watch"] or fm.continuous(c):
+                raise ValueError("请先订阅具体合约")
+            if op == "target":
+                current = self.book["positions"].get(c, {}).get("qty", 0)
+                if current * target < 0:
+                    raise ValueError("反手前请先将目标设为零")
+                if current == target:
+                    book = deepcopy(self.book)
+                    book["requests"][key] = {"intent": intent, "index": None}
+                    self.commit(book, f"Agent · {c} 已达目标仓位 {target} 手")
+                    return {"target": target, "changed": False}
+                action = ("开" if abs(target) > abs(current) else "平") + (
+                    "多" if (target or current) > 0 else "空"
+                )
+                req = {**req, "action": action, "qty": abs(target - current)}
             p = self.book["positions"].get(c, {})
             return self.order(
                 c,
@@ -356,7 +391,7 @@ class Engine:
                 req.get("rate", p.get("rate", 15)),
                 req.get("fee", 3),
                 "Agent",
-                request_id=key,
+                receipt=(key, intent),
             )
         if op == "configure":
             self.configure(c, req["params"])

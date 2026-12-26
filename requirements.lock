@@ -5,6 +5,7 @@ certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 colorama==0.4.6
+ctp-python==6.7.13
 deap==1.4.4
 fastjsonschema==2.22.3
 idna==3.22

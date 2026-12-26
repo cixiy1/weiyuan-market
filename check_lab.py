@@ -39,3 +39,31 @@ with TemporaryDirectory() as tmp:
     else:
         raise AssertionError
     print("lab, target, risk PASS")
+
+    # A previous no-op must not close a later position, even after restarting.
+    e.book["limits"]["loss"] = 0
+    noop = {"op": "target", "code": c, "id": "flat", "target": 0}
+    assert not e.api(noop)["changed"]
+    e.api({**noop, "id": "reopen", "target": 1})
+    e = Engine(e.path)
+    e.arm(True)
+    e.agent_write = True
+    e.update({c: {"last": 100, "stamp": datetime.now(CN)}})
+    assert e.api(noop)["duplicate"] and e.book["positions"][c]["qty"] == 1
+    try:
+        e.api({**noop, "target": 2})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("conflicting request id")
+    bars = [
+        (f"2026-01-{i // 24 + 1:02d} {i % 24:02d}:00:00", 100, 115, 90, 100 + i % 8)
+        for i in range(50)
+    ]
+    e.bars[c, 0] = bars
+    req = {"op": "backtest", "code": c, "params": {"price": 90}, "optimize": True}
+    first = e.api(req)
+    assert first["validation"]["train_count"] == 35
+    bars[-1] = (bars[-1][0], 100, 125, 90, 125)
+    assert e.api(req)["comparison"] == first["comparison"]
+    print("request replay and holdout PASS")
